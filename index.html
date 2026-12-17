@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>(仮)JANコード誤読チェッカー</title>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Helvetica Neue', Arial, 'Hiragino Kaku Gothic ProN', 'Hiragino Sans', Meiryo, sans-serif;
+            max-width: 900px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+
+        h1 {
+            color: #333;
+            border-bottom: 2px solid #4CAF50;
+            padding-bottom: 10px;
+        }
+
+        .input-section {
+            margin-bottom: 20px;
+        }
+
+        .input-section label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: bold;
+        }
+
+        .input-section input {
+            width: 100%;
+            max-width: 300px;
+            padding: 10px;
+            font-size: 18px;
+            border: 2px solid #ddd;
+            border-radius: 4px;
+            font-family: monospace;
+        }
+
+        .input-section input:focus {
+            outline: none;
+            border-color: #4CAF50;
+        }
+
+        .input-section button {
+            margin-left: 10px;
+            padding: 10px 20px;
+            font-size: 16px;
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+
+        .input-section button:hover {
+            background-color: #45a049;
+        }
+
+        #result {
+        }
+
+        .valid {
+            color: #4CAF50;
+            font-weight: bold;
+        }
+
+        .invalid {
+            color: #f44336;
+            font-weight: bold;
+        }
+
+        .highlight {
+            color: red;
+            font-weight: bold;
+        }
+
+        .product-name {
+            color: #2196F3;
+            font-weight: bold;
+        }
+
+        table {
+            border-collapse: collapse;
+            width: 100%;
+            margin-top: 10px;
+        }
+
+        th,
+        td {
+            border: 1px solid #ddd;
+            padding: 8px;
+            text-align: left;
+        }
+
+        th {
+            background-color: #4CAF50;
+            color: white;
+        }
+
+        tr:nth-child(even) {
+            background-color: #f9f9f9;
+        }
+
+        tr:hover {
+            background-color: #f1f1f1;
+        }
+
+        .danger {
+            background-color: #ffebee !important;
+        }
+
+        .section-title {
+            margin-top: 20px;
+            padding: 10px;
+            background-color: #ffebee;
+            border-left: 4px solid #f44336;
+            font-weight: bold;
+            color: #c62828;
+        }
+
+        .section-title-warning {
+            margin-top: 20px;
+            padding: 10px;
+            background-color: #fff3e0;
+            border-left: 4px solid #ff9800;
+            font-weight: bold;
+            color: #e65100;
+        }
+
+        .info {
+            background-color: #e3f2fd;
+            padding: 10px;
+            border-radius: 4px;
+            margin-bottom: 15px;
+        }
+
+        .loading {
+            color: #666;
+            font-style: italic;
+        }
+
+        .no-danger {
+            color: #4CAF50;
+            font-weight: bold;
+            padding: 20px;
+            text-align: center;
+            background-color: #e8f5e9;
+            border-radius: 4px;
+        }
+
+        code {
+            font-family: monospace;
+            background-color: #f5f5f5;
+            padding: 2px 6px;
+            border-radius: 3px;
+        }
+    </style>
+</head>
+
+<body>
+    <h1>JANコード誤読チェッカー</h1>
+
+    <div class="info">
+        <p>JANコード（13桁）を入力すると、バーコード右側（8〜13桁目）の誤読により発生しうる危険なパターンを検出します。</p>
+        <p>チェックデジットが偶然一致し、有効なJANコードになってしまうパターンを表示します。</p>
+    </div>
+
+    <div class="input-section">
+        <label for="jancode">JANコードを入力してください（13桁）:</label>
+        <input type="text" id="jancode" maxlength="13" placeholder="4902705123311" pattern="[0-9]*" inputmode="numeric">
+        <button onclick="checkJAN()">チェック</button>
+    </div>
+
+    <div id="result"></div>
+
+    <script>
+        let janDatabase = new Map();
+        let databaseLoaded = false;
+
+        // 誤読ペア（指定されたもののみ）
+        const misreadPairs = {
+            '0': ['3', '9'],
+            '1': ['7', '0', '3', '5', '2'],
+            '2': ['5', '1', '7', '8', '9'],
+            '3': ['7'],
+            '4': ['5', '2', '8'],
+            '5': ['1', '4'],
+            '6': ['8'],
+            '7': ['1', '3', '5'],
+            '8': ['2', '4', '7'],
+            '9': ['7', '0', '3']
+        };
+
+        // CSVデータベースを読み込む
+        async function loadDatabase() {
+            try {
+                const response = await fetch('database/jan_codes.csv');
+                const text = await response.text();
+                const lines = text.split('\n');
+
+                for (let i = 1; i < lines.length; i++) {
+                    const line = lines[i].trim();
+                    if (line) {
+                        const commaIndex = line.indexOf(',');
+                        if (commaIndex > 0) {
+                            const code = line.substring(0, commaIndex);
+                            const name = line.substring(commaIndex + 1);
+                            janDatabase.set(code, name);
+                        }
+                    }
+                }
+                databaseLoaded = true;
+                console.log(`データベース読み込み完了: ${janDatabase.size}件`);
+            } catch (error) {
+                console.error('データベース読み込みエラー:', error);
+            }
+        }
+
+        // JANコードのチェックデジット計算
+        function calculateCheckDigit(code12) {
+            if (code12.length !== 12) return -1;
+
+            let oddSum = 0;
+            let evenSum = 0;
+
+            for (let i = 0; i < 12; i++) {
+                const digit = parseInt(code12[i]);
+                if (i % 2 === 0) {
+                    oddSum += digit;
+                } else {
+                    evenSum += digit;
+                }
+            }
+
+            const total = oddSum + evenSum * 3;
+            const checkDigit = (10 - (total % 10)) % 10;
+            return checkDigit;
+        }
+
+        // JANコードの妥当性チェック
+        function validateJAN(code) {
+            if (code.length !== 13) return false;
+            if (!/^\d{13}$/.test(code)) return false;
+
+            const code12 = code.substring(0, 12);
+            const checkDigit = parseInt(code[12]);
+
+            return calculateCheckDigit(code12) === checkDigit;
+        }
+
+        // CDが一致してしまう誤読パターンを生成（有効なJANコードになるもの）
+        // 右側（8〜13桁目、インデックス7〜12）のみチェック
+        function generateCDMatchErrors(code) {
+            const errors = [];
+            const seen = new Set();
+            const RIGHT_START = 7; // 右側の開始位置（8桁目、インデックス7）
+
+            for (let pos = RIGHT_START; pos < 13; pos++) {
+                const originalDigit = code[pos];
+                const misreads = misreadPairs[originalDigit] || [];
+
+                for (const misread of misreads) {
+                    const newCode = code.substring(0, pos) + misread + code.substring(pos + 1);
+
+                    if (seen.has(newCode)) continue;
+                    seen.add(newCode);
+
+                    // 有効なJANコードかチェック（CDが一致）
+                    if (validateJAN(newCode)) {
+                        const productName = janDatabase.get(newCode);
+                        errors.push({
+                            code: newCode,
+                            position: pos,
+                            position2: null,
+                            original: originalDigit,
+                            changed: misread,
+                            productName: productName || null
+                        });
+                    }
+                }
+            }
+
+            // 2桁入替（右側のみ、飛び飛びも含む）
+            for (let i = RIGHT_START; i < 13; i++) {
+                for (let j = i + 1; j < 13; j++) {
+                    if (code[i] === code[j]) continue;
+
+                    const chars = code.split('');
+                    const temp = chars[i];
+                    chars[i] = chars[j];
+                    chars[j] = temp;
+                    const newCode = chars.join('');
+
+                    if (seen.has(newCode)) continue;
+                    seen.add(newCode);
+
+                    if (validateJAN(newCode)) {
+                        const productName = janDatabase.get(newCode);
+                        errors.push({
+                            code: newCode,
+                            position: i,
+                            position2: j,
+                            original: code[i] + ',' + code[j],
+                            changed: code[j] + ',' + code[i],
+                            productName: productName || null
+                        });
+                    }
+                }
+            }
+
+            return errors;
+        }
+
+        // コードをハイライト付きで表示（1箇所または2箇所）
+        function highlightCode(code, position, position2 = null) {
+            let result = '';
+            for (let i = 0; i < code.length; i++) {
+                if (i === position || i === position2) {
+                    result += `<span class="highlight">${code[i]}</span>`;
+                } else {
+                    result += code[i];
+                }
+            }
+            return result;
+        }
+
+        // メイン処理
+        async function checkJAN() {
+            const input = document.getElementById('jancode').value.trim();
+            const resultDiv = document.getElementById('result');
+
+            if (!databaseLoaded) {
+                resultDiv.innerHTML = '<p class="loading">データベースを読み込み中...</p>';
+                await loadDatabase();
+            }
+
+            if (input.length !== 13) {
+                resultDiv.innerHTML = '<p class="invalid">13桁のJANコードを入力してください。</p>';
+                return;
+            }
+
+            if (!/^\d{13}$/.test(input)) {
+                resultDiv.innerHTML = '<p class="invalid">数字のみを入力してください。</p>';
+                return;
+            }
+
+            let html = '';
+
+            // 入力コードの検証
+            const isValid = validateJAN(input);
+            if (isValid) {
+                html += `<p>入力コード: <code>${input}</code> - <span class="valid">有効なJANコード</span></p>`;
+            } else {
+                html += `<p>入力コード: <code>${input}</code> - <span class="invalid">無効なJANコード（チェックデジットエラー）</span></p>`;
+                const correctCheckDigit = calculateCheckDigit(input.substring(0, 12));
+                html += `<p>正しいチェックデジット: ${correctCheckDigit}</p>`;
+            }
+
+            // データベース照合
+            const productName = janDatabase.get(input);
+            if (productName) {
+                html += `<p>商品名: <span class="product-name">${productName}</span></p>`;
+            } else {
+                html += `<p>商品名: (データベースに未登録)</p>`;
+            }
+
+            // CDが一致する誤読パターン生成
+            const cdMatchErrors = generateCDMatchErrors(input);
+
+            // CDが一致してしまう誤読パターン
+            html += `<div class="section-title-warning">CDが一致する誤読（有効なJANコード）: ${cdMatchErrors.length}件</div>`;
+            if (cdMatchErrors.length > 0) {
+                html += '<table>';
+                html += '<tr><th>誤読後コード</th><th>位置</th><th>変化</th><th>商品名</th></tr>';
+
+                cdMatchErrors.forEach(error => {
+                    html += `<tr class="danger">`;
+                    if (error.position2 !== null) {
+                        html += `<td><code>${highlightCode(error.code, error.position, error.position2)}</code></td>`;
+                        html += `<td>${error.position + 1}桁目 ↔ ${error.position2 + 1}桁目</td>`;
+                    } else {
+                        html += `<td><code>${highlightCode(error.code, error.position)}</code></td>`;
+                        html += `<td>${error.position + 1}桁目</td>`;
+                    }
+                    html += `<td>${error.original} → ${error.changed}</td>`;
+                    html += `<td class="product-name">${error.productName || '-'}</td>`;
+                    html += '</tr>';
+                });
+
+                html += '</table>';
+            } else {
+                html += '<p class="no-danger">該当するパターンはありません。</p>';
+            }
+
+            resultDiv.innerHTML = html;
+        }
+
+        // Enter キーでチェック実行
+        document.getElementById('jancode').addEventListener('keypress', function (e) {
+            if (e.key === 'Enter') {
+                checkJAN();
+            }
+        });
+
+        // ページ読み込み時にデータベースを読み込む
+        loadDatabase();
+    </script>
+</body>
+
+</html>
